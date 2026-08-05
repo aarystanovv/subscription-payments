@@ -1,0 +1,43 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME:-subscriptions}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres}"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    env_file:
+      - .env
+    environment:
+      DB_HOST: db
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+
+  tests:
+    build: .
+    profiles: ["test"]
+    env_file:
+      - .env
+    environment:
+      DB_HOST: db
+      DB_NAME: subscriptions_test
+      WEBHOOK_SIGNATURE_REQUIRED: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["pytest", "-vv"]
+
+volumes:
+  pgdata:
