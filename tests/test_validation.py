@@ -289,3 +289,46 @@ async def test_null_byte_in_ignored_field_does_not_break_audit(
 
     stored = (await session.execute(text("SELECT payload FROM webhook_events"))).scalar_one()
     assert stored["note"] == "ab"
+
+
+@pytest.mark.parametrize("field", ["amount", "user_id"])
+async def test_boolean_number_returns_422(
+    client: AsyncClient, session: AsyncSession, user_id: int, field: str
+) -> None:
+    """bool — подтип int: без явного запрета true прошёл бы как 1, то есть сумма
+    1 вместо 4900 либо подписка чужому пользователю."""
+    payload = webhook_payload(user_id)
+    payload[field] = True
+
+    response = await post_webhook(client, payload)
+
+    assert response.status_code == 422
+
+    payments = (await session.execute(text("SELECT count(*) FROM payments"))).scalar_one()
+    assert payments == 0
+
+
+async def test_blank_payment_id_returns_422(client: AsyncClient, user_id: int) -> None:
+    response = await post_webhook(client, webhook_payload(user_id, payment_id="   "))
+
+    assert response.status_code == 422
+
+
+async def test_oversized_body_returns_413_without_storing_it(
+    client: AsyncClient, session: AsyncSession, user_id: int
+) -> None:
+    payload = webhook_payload(user_id)
+    payload["junk"] = "A" * (64 * 1024)
+
+    response = await post_webhook(client, payload)
+
+    assert response.status_code == 413
+
+    payments = (await session.execute(text("SELECT count(*) FROM payments"))).scalar_one()
+    assert payments == 0
+
+    event = (await session.execute(text("SELECT result, payload FROM webhook_events"))).one()
+    assert event.result == "too_large"
+    # Тело в журнал не попадает: иначе анонимный флуд писал бы в базу сколько пришлёт.
+    assert event.payload["__oversized__"] is True
+    assert "junk" not in event.payload

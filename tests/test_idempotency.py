@@ -22,8 +22,8 @@ async def test_confirmed_creates_payment_and_activates_subscription(
     expected = datetime.now(timezone.utc) + timedelta(days=30)
     assert abs((expires_at - expected).total_seconds()) < 60
 
-    payment = (await session.execute(text("SELECT user_id, amount, status FROM payments"))).all()
-    assert payment == [(user_id, 4900, "CONFIRMED")]
+    payments = (await session.execute(text("SELECT user_id, amount, status FROM payments"))).all()
+    assert [tuple(row) for row in payments] == [(user_id, 4900, "CONFIRMED")]
 
 
 async def test_triple_delivery_creates_single_payment(

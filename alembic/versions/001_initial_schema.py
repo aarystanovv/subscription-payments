@@ -6,16 +6,16 @@ Create Date: 2026-08-05
 
 """
 
-from typing import Sequence, Union
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "001"
-down_revision: Union[str, None] = None
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = None
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -73,9 +73,7 @@ def upgrade() -> None:
         # Одна подписка на пользователя — цель для ON CONFLICT.
         sa.UniqueConstraint("user_id", name="uq_subscriptions_user_id"),
     )
-    op.create_index(
-        "ix_subscriptions_status_expires_at", "subscriptions", ["status", "expires_at"]
-    )
+    op.create_index("ix_subscriptions_status_expires_at", "subscriptions", ["status", "expires_at"])
 
     op.create_table(
         "webhook_events",
@@ -101,7 +99,9 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("user_id", "date"),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
     )
-    op.create_index("ix_meetings_attendance_user_id_date", "meetings_attendance", ["user_id", "date"])
+    op.create_index(
+        "ix_meetings_attendance_user_id_date", "meetings_attendance", ["user_id", "date"]
+    )
 
 
 def downgrade() -> None:

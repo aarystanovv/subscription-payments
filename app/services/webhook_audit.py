@@ -1,9 +1,12 @@
+import logging
 from typing import Any
 
 from sqlalchemy import func, insert, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.webhook_event import WebhookEvent
+
+logger = logging.getLogger(__name__)
 
 PAYMENT_ID_MAX_LENGTH = 128
 ERROR_MAX_LENGTH = 4000
@@ -53,6 +56,9 @@ class WebhookAuditService:
             return (await session.execute(stmt)).scalar_one()
 
     async def finish(self, event_id: int, result: str, error: str | None = None) -> None:
+        """Отказ дозаписи не подменяет исход обработки: платёж уже зафиксирован,
+        и 5xx заставил бы банк ретраить успешную доставку. Недописанная строка
+        видна как result IS NULL — по этому условию и сделан мониторинг."""
         stmt = (
             update(WebhookEvent)
             .where(WebhookEvent.id == event_id)
@@ -64,5 +70,10 @@ class WebhookAuditService:
                 processed_at=func.now(),
             )
         )
-        async with self._session_factory() as session, session.begin():
-            await session.execute(stmt)
+        try:
+            async with self._session_factory() as session, session.begin():
+                await session.execute(stmt)
+        except Exception:
+            logger.exception(
+                "audit finish failed", extra={"event_id": event_id, "audit_result": result}
+            )

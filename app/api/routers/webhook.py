@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import ValidationError
@@ -9,11 +9,13 @@ from app.api.deps import PaymentServiceDep, SettingsDep, WebhookAuditDep
 from app.core.security import verify_signature
 from app.schemas.webhook import PaymentWebhookRequest, PaymentWebhookResponse
 from app.services.exceptions import PaymentConflictError, UserNotFoundError
+from app.services.webhook_audit import WebhookAuditService
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/webhook", tags=["webhook"])
 
+MAX_BODY_BYTES = 64 * 1024
 MAX_PAYLOAD_DEPTH = 32
 MAX_RAW_LENGTH = 8192
 
@@ -25,6 +27,7 @@ MAX_RAW_LENGTH = 8192
         401: {"description": "Invalid signature"},
         404: {"description": "Unknown user"},
         409: {"description": "payment_id reused with different payload"},
+        413: {"description": "Body larger than 64 KiB"},
     },
 )
 async def payment_webhook(
@@ -34,7 +37,14 @@ async def payment_webhook(
     settings: SettingsDep,
     x_signature: Annotated[str | None, Header(alias="X-Signature")] = None,
 ) -> PaymentWebhookResponse:
-    raw_body = await request.body()
+    declared = _declared_length(request)
+    if declared is not None and declared > MAX_BODY_BYTES:
+        await _reject_oversized(audit, declared)
+
+    raw_body = await _read_bounded(request)
+    if raw_body is None:
+        await _reject_oversized(audit, declared)
+
     signature_valid = verify_signature(raw_body, x_signature, *settings.accepted_secrets)
     payload = _decode(raw_body)
 
@@ -69,6 +79,36 @@ async def payment_webhook(
 
     await audit.finish(event_id, response.result.value)
     return response
+
+
+def _declared_length(request: Request) -> int | None:
+    value = request.headers.get("content-length")
+    return int(value) if value is not None and value.isdigit() else None
+
+
+async def _read_bounded(request: Request) -> bytes | None:
+    """None — тело превысило предел. Читается потоком и обрывается на превышении:
+    при Transfer-Encoding: chunked длина заранее неизвестна, а request.body()
+    сначала буферизует тело целиком, каким бы оно ни было."""
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_BODY_BYTES:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def _reject_oversized(audit: WebhookAuditService, declared: int | None) -> NoReturn:
+    """Тело в журнал не пишется: иначе анонимный флуд большими запросами писал бы
+    в webhook_events столько, сколько пришлёт, — подпись проверяется уже после."""
+    event_id = await audit.record(
+        {"__oversized__": True, "limit": MAX_BODY_BYTES, "content_length": declared},
+        signature_valid=False,
+    )
+    await audit.finish(event_id, "too_large", f"body exceeds {MAX_BODY_BYTES} bytes")
+    raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Body too large")
 
 
 def _decode(raw_body: bytes) -> dict[str, Any]:

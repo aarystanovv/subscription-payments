@@ -39,6 +39,9 @@ target-version = ["py312"]
 [tool.isort]
 profile = "black"
 line_length = 100
+# Иначе папка миграций alembic/ принимается за first-party пакет и импорты
+# самой библиотеки попадают в группу проекта.
+known_third_party = ["alembic"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -48,6 +51,10 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 module = "tests.*"
 disallow_untyped_defs = false
+
+[[tool.mypy.overrides]]
+module = "asyncpg.*"
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

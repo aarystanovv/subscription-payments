@@ -8,6 +8,8 @@ _RESERVED = frozenset(logging.LogRecord("", 0, "", 0, "", None, None).__dict__) 
     "asctime",
     "taskName",
 }
+# uvicorn кладёт в extra ANSI-раскрашенную копию сообщения — в JSON это мусор.
+_DROPPED = _RESERVED | {"color_message"}
 
 
 class JsonFormatter(logging.Formatter):
@@ -18,7 +20,7 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
-        payload.update({k: v for k, v in record.__dict__.items() if k not in _RESERVED})
+        payload.update({k: v for k, v in record.__dict__.items() if k not in _DROPPED})
         if record.exc_info:
             payload["exception"] = self.formatException(record.exc_info)
         return json.dumps(payload, default=str, ensure_ascii=False)
@@ -31,4 +33,8 @@ def configure_logging(level: str) -> None:
     root.handlers = [handler]
     root.setLevel(level.upper())
     for name in ("uvicorn", "uvicorn.access", "uvicorn.error"):
-        logging.getLogger(name).handlers = [handler]
+        uvicorn_logger = logging.getLogger(name)
+        uvicorn_logger.handlers = [handler]
+        # Без propagate=False uvicorn.error печатается дважды: своим обработчиком
+        # и обработчиком родителя uvicorn.
+        uvicorn_logger.propagate = False

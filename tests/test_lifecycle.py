@@ -101,7 +101,7 @@ async def test_refund_of_unseen_payment_is_recorded_and_revokes(
     rows = (
         await session.execute(text("SELECT payment_id, status FROM payments ORDER BY payment_id"))
     ).all()
-    assert rows == [("never-seen", "REFUNDED"), ("seen", "CONFIRMED")]
+    assert [tuple(row) for row in rows] == [("never-seen", "REFUNDED"), ("seen", "CONFIRMED")]
 
 
 async def test_backward_transition_is_ignored(
